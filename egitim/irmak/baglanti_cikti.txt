@@ -1,0 +1,11 @@
+Drone baglantisi bekleniyor...
+Drone baglandi!
+Konum/health kontrol ediliyor...
+Global ve home konumu hazir.
+Konum -> Enlem: 47.397971, Boylam: 8.546164, Yukseklik: 0.07 m
+-- Arm ediliyor
+-- Arm basarili
+-- Kalkis yapiliyor
+Havada yukseklik: 2.30 m
+-- Inis yapiliyor
+Gorev tamamlandi.
