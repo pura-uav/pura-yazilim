@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8" />
+    <title>Mini YKI Leaflet Harita</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        html, body, #map {
+            height: 100%;
+            width: 100%;
+            margin: 0;
+            padding: 0;
+            background: #1a1f26;
+            font-family: sans-serif;
+        }
+        .etiket-rozet {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            font-weight: bold;
+            font-size: 11px;
+            color: #fff;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.5);
+            border: 2px solid #fff;
+        }
+        .drone-ikon {
+            width: 22px;
+            height: 22px;
+            background: #0ea5e9;
+            border: 3px solid #ffffff;
+            border-radius: 50%;
+            box-shadow: 0 0 12px rgba(14, 165, 233, 0.95);
+        }
+        .bilgi-kutusu {
+            position: absolute;
+            bottom: 12px;
+            left: 12px;
+            z-index: 1000;
+            background: rgba(15, 23, 42, 0.85);
+            color: #e2e8f0;
+            padding: 7px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            border: 1px solid rgba(255,255,255,0.15);
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        .odak-btn {
+            background: #0284c7;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            padding: 4px 8px;
+            cursor: pointer;
+            font-size: 11px;
+            font-weight: bold;
+        }
+        .odak-btn:hover { background: #0369a1; }
+    </style>
+</head>
+<body>
+    <div id="map"></div>
+    <div class="bilgi-kutusu">
+        <span>Sol tık: Oraya git | Sağ tık: Özel görev noktası ekle</span>
+        <button class="odak-btn" onclick="droneOdaklan()">Drone'a Odaklan</button>
+    </div>
+
+    <script>
+        // Katmanlar: Uydu (Esri) ve Sokak Haritası (OpenStreetMap)
+        var uyduKatmani = L.tileLayer(
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+            { maxZoom: 19, attribution: 'Esri Satellite' }
+        );
+        var sokakKatmani = L.tileLayer(
+            'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+            { maxZoom: 19, attribution: 'OpenStreetMap' }
+        );
+
+        // Başlangıç görünümü: Hacettepe Üniversitesi Beytepe Stadyumu
+        var map = L.map('map', {
+            center: [39.87209, 32.73219],
+            zoom: 18,
+            layers: [uyduKatmani]
+        });
+
+        L.control.layers(
+            { "Uydu Görünümü": uyduKatmani, "Sokak Haritası": sokakKatmani },
+            null,
+            { position: 'topright' }
+        ).addTo(map);
+
+        var ilkKonumAlindi = false;
+        var evMarker = null;
+        var droneMarker = null;
+        var hedefMarker = null;
+        var hedefCizgisi = null;
+        var sonDroneKonum = null;
+
+        var ucusIzi = L.polyline([], { color: '#38bdf8', weight: 3 }).addTo(map);
+        var gorevKatmani = L.layerGroup().addTo(map);
+
+        function rozetIkon(yazi, arkaPlan, boyut) {
+            return L.divIcon({
+                className: '',
+                html: '<div class="etiket-rozet" style="width:' + boyut + 'px;height:' + boyut + 'px;background:' + arkaPlan + ';">' + yazi + '</div>',
+                iconSize: [boyut, boyut],
+                iconAnchor: [boyut / 2, boyut / 2]
+            });
+        }
+
+        var droneDivIkon = L.divIcon({
+            className: '',
+            html: '<div class="drone-ikon"></div>',
+            iconSize: [22, 22],
+            iconAnchor: [11, 11]
+        });
+
+        // Python'dan çağrılır: Canlı drone konumunu günceller
+        function konumuGuncelle(lat, lng) {
+            sonDroneKonum = [lat, lng];
+
+            if (!ilkKonumAlindi) {
+                ilkKonumAlindi = true;
+                map.setView([lat, lng], 18);
+                evMarker = L.marker([lat, lng], {
+                    icon: rozetIkon('H', '#16a34a', 24)
+                }).addTo(map).bindTooltip("Kalkış Noktası (Ev)");
+            }
+
+            if (!droneMarker) {
+                droneMarker = L.marker([lat, lng], { icon: droneDivIkon, zIndexOffset: 1000 }).addTo(map);
+            } else {
+                droneMarker.setLatLng([lat, lng]);
+            }
+
+            // İzi güncelle
+            var noktalar = ucusIzi.getLatLngs();
+            if (noktalar.length === 0) {
+                ucusIzi.addLatLng([lat, lng]);
+            } else {
+                var son = noktalar[noktalar.length - 1];
+                if (Math.abs(son.lat - lat) + Math.abs(son.lng - lng) > 0.000005) {
+                    ucusIzi.addLatLng([lat, lng]);
+                }
+            }
+
+            if (hedefCizgisi && hedefMarker) {
+                hedefCizgisi.setLatLngs([[lat, lng], hedefMarker.getLatLng()]);
+            }
+        }
+
+        // Python'dan çağrılır: WP1-WP4 görev rotasını çizer
+        function gorevRotasiCiz(koordinatListesi) {
+            gorevKatmani.clearLayers();
+            if (!koordinatListesi || koordinatListesi.length === 0) return;
+
+            var cizgiNoktalari = [];
+            if (evMarker) {
+                cizgiNoktalari.push(evMarker.getLatLng());
+            }
+
+            var boyut = koordinatListesi.length > 8 ? 17 : 22;
+            for (var i = 0; i < koordinatListesi.length; i++) {
+                var pt = koordinatListesi[i];
+                cizgiNoktalari.push(pt);
+                L.marker(pt, {
+                    icon: rozetIkon(String(i + 1), '#d97706', boyut)
+                }).bindTooltip("Görev Noktası WP" + (i + 1)).addTo(gorevKatmani);
+            }
+
+            L.polyline(cizgiNoktalari, {
+                color: '#fbbf24',
+                weight: 3,
+                dashArray: '8, 6'
+            }).addTo(gorevKatmani);
+        }
+
+        function droneOdaklan() {
+            if (sonDroneKonum) {
+                map.setView(sonDroneKonum, 18);
+            }
+        }
+
+        // Haritaya sol tıklanınca hedef koy ve Python'a bildir
+        map.on('click', function(e) {
+            var lat = e.latlng.lat;
+            var lng = e.latlng.lng;
+
+            if (!hedefMarker) {
+                hedefMarker = L.marker([lat, lng], {
+                    icon: rozetIkon('X', '#dc2626', 22)
+                }).addTo(map).bindTooltip("Tıklanan Hedef");
+            } else {
+                hedefMarker.setLatLng([lat, lng]);
+            }
+
+            if (sonDroneKonum) {
+                if (!hedefCizgisi) {
+                    hedefCizgisi = L.polyline([sonDroneKonum, [lat, lng]], {
+                        color: '#f87171',
+                        weight: 2,
+                        dashArray: '5, 5'
+                    }).addTo(map);
+                } else {
+                    hedefCizgisi.setLatLngs([sonDroneKonum, [lat, lng]]);
+                }
+            }
+
+            // Başlık değişimi üzerinden Python'a koordinatı gönder
+            document.title = "GOTO:" + lat.toFixed(7) + "," + lng.toFixed(7) + ":" + Date.now();
+        });
+
+        // Haritaya sağ tıklanınca özel görev rotasına yeni nokta ekle
+        map.on('contextmenu', function(e) {
+            var lat = e.latlng.lat;
+            var lng = e.latlng.lng;
+            document.title = "WP_ADD:" + lat.toFixed(7) + "," + lng.toFixed(7) + ":" + Date.now();
+        });
+    </script>
+</body>
+</html>
