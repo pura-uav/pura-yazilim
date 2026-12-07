@@ -42,7 +42,7 @@ async def baglanti():
     print("İniş yapılıyor")
     await drone.action.land() 
 
-    for saniye in range(1,11):
+    while True:
         async for bat in drone.telemetry.battery():
             batarya=bat.remaining_percent
             break
@@ -55,7 +55,18 @@ async def baglanti():
     Drone enlem={enlem:.6f}
     Drone boylam={boylam:.6f}
     Drone irtifa={irtifa:.2f}""")
-        await asyncio.sleep(1)   
+        await asyncio.sleep(1)
+
+        async for durum in drone.telemetry.in_air():
+            havada=durum
+            break
+
+        if not havada:
+            print("Drone yere indi")
+            break
+               
+
+        
    
 
 if __name__ == "__main__":
