@@ -1,0 +1,5 @@
+*.tif
+*.tiff
+*.zip
+fotograflar/
+__pycache__/

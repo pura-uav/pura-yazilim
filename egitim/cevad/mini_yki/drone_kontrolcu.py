@@ -1,12 +1,7 @@
-import math
 import asyncio
 from mavsdk import System
 from mavsdk.mission import MissionItem, MissionPlan
 from PyQt5.QtCore import QThread, pyqtSignal
-
-# Başlangıç Konumu: Hacettepe Üniversitesi Beytepe Stadyumu
-BASLANGIC_ENLEM = 39.87209
-BASLANGIC_BOYLAM = 32.73219
 
 
 class DroneKontrolcu(QThread):
@@ -27,8 +22,6 @@ class DroneKontrolcu(QThread):
         self.baglandi = False
         self.baglaniyor = False
         self.arm_edildi = False
-        self.sim_ev_enlem = None
-        self.sim_ev_boylam = None
         self.son_enlem = None
         self.son_boylam = None
         self.son_bagil_irtifa = 0.0
@@ -45,40 +38,13 @@ class DroneKontrolcu(QThread):
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.wait(1000)
 
-    # --- KOORDİNAT DÖNÜŞÜMÜ (Simülasyon <-> Hacettepe Stadyumu, birebir metre ölçekli) ---
-    def _sim_to_harita(self, sim_lat, sim_lon):
-        kuzey_m = (sim_lat - self.sim_ev_enlem) * 111111.0
-        dogu_m = (
-            (sim_lon - self.sim_ev_boylam)
-            * 111111.0
-            * math.cos(math.radians(self.sim_ev_enlem))
-        )
-        harita_lat = BASLANGIC_ENLEM + (kuzey_m / 111111.0)
-        harita_lon = BASLANGIC_BOYLAM + (
-            dogu_m / (111111.0 * math.cos(math.radians(BASLANGIC_ENLEM)))
-        )
-        return harita_lat, harita_lon
-
-    def _harita_to_sim(self, harita_lat, harita_lon):
-        kuzey_m = (harita_lat - BASLANGIC_ENLEM) * 111111.0
-        dogu_m = (
-            (harita_lon - BASLANGIC_BOYLAM)
-            * 111111.0
-            * math.cos(math.radians(BASLANGIC_ENLEM))
-        )
-        sim_lat = self.sim_ev_enlem + (kuzey_m / 111111.0)
-        sim_lon = self.sim_ev_boylam + (
-            dogu_m / (111111.0 * math.cos(math.radians(self.sim_ev_enlem)))
-        )
-        return sim_lat, sim_lon
-
     # --- BAĞLANTI VE CANLI TELEMETRİ DİNLEYİCİLERİ ---
     async def baglan(self):
         if self.baglandi or self.baglaniyor:
             return
 
         self.baglaniyor = True
-        self.durum_sinyali.emit("Durum: Simülasyona bağlanıyor (14540)...")
+        self.durum_sinyali.emit("Durum: Drone'a bağlanıyor (14540)...")
 
         try:
             self.drone = System()
@@ -88,7 +54,7 @@ class DroneKontrolcu(QThread):
                 if state.is_connected:
                     self.baglandi = True
                     self.baglaniyor = False
-                    self.durum_sinyali.emit("Durum: Drone Bağlandı! (Hacettepe Stadyumu)")
+                    self.durum_sinyali.emit("Durum: Drone Bağlandı!")
                     break
 
             self.loop.create_task(self.konum_dinle())
@@ -103,21 +69,16 @@ class DroneKontrolcu(QThread):
 
     async def konum_dinle(self):
         async for pos in self.drone.telemetry.position():
-            if self.sim_ev_enlem is None:
-                self.sim_ev_enlem = pos.latitude_deg
-                self.sim_ev_boylam = pos.longitude_deg
             if self.ev_deniz_irtifasi is None:
                 self.ev_deniz_irtifasi = pos.absolute_altitude_m - pos.relative_altitude_m
 
-            harita_enlem, harita_boylam = self._sim_to_harita(
-                pos.latitude_deg, pos.longitude_deg
-            )
-            self.son_enlem = harita_enlem
-            self.son_boylam = harita_boylam
+            # Drone'dan gelen gerçek GPS koordinatlarını hiçbir kaydırma yapmadan doğrudan kullan
+            self.son_enlem = pos.latitude_deg
+            self.son_boylam = pos.longitude_deg
             self.son_bagil_irtifa = pos.relative_altitude_m
 
             self.irtifa_sinyali.emit(pos.relative_altitude_m)
-            self.konum_sinyali.emit(harita_enlem, harita_boylam)
+            self.konum_sinyali.emit(pos.latitude_deg, pos.longitude_deg)
 
     async def batarya_dinle(self):
         async for bat in self.drone.telemetry.battery():
@@ -168,10 +129,10 @@ class DroneKontrolcu(QThread):
         except Exception as hata:
             self.durum_sinyali.emit(f"Durum: Kalkış hatası ({hata})")
 
-    def _nokta_olustur(self, sim_enlem, sim_boylam, irtifa=10.0):
+    def _nokta_olustur(self, enlem, boylam, irtifa=10.0):
         return MissionItem(
-            sim_enlem,
-            sim_boylam,
+            enlem,
+            boylam,
             irtifa,
             5.0,
             True,
@@ -186,23 +147,22 @@ class DroneKontrolcu(QThread):
             MissionItem.VehicleAction.NONE,
         )
 
-    async def gorevi_baslat(self, harita_koordinatlari, gorev_adi="Seçili Görev"):
+    async def gorevi_baslat(self, gorev_koordinatlari, gorev_adi="Seçili Görev"):
         if not self.baglandi or self.son_enlem is None:
             self.durum_sinyali.emit("Durum: Önce bağlanın ve GPS konumu bekleyin!")
             return
-        if not harita_koordinatlari:
+        if not gorev_koordinatlari:
             self.durum_sinyali.emit("Durum: Görevde hiç nokta yok!")
             return
         try:
             self.durum_sinyali.emit(
-                f"Durum: '{gorev_adi}' yükleniyor ({len(harita_koordinatlari)} nokta)..."
+                f"Durum: '{gorev_adi}' yükleniyor ({len(gorev_koordinatlari)} nokta)..."
             )
-            self.gorev_noktalari_sinyali.emit(harita_koordinatlari)
+            self.gorev_noktalari_sinyali.emit(gorev_koordinatlari)
 
-            noktalar = []
-            for h_lat, h_lon in harita_koordinatlari:
-                s_lat, s_lon = self._harita_to_sim(h_lat, h_lon)
-                noktalar.append(self._nokta_olustur(s_lat, s_lon, 10.0))
+            noktalar = [
+                self._nokta_olustur(lat, lon, 10.0) for lat, lon in gorev_koordinatlari
+            ]
 
             plan = MissionPlan(noktalar)
             await self.drone.mission.set_return_to_launch_after_mission(True)
@@ -221,14 +181,13 @@ class DroneKontrolcu(QThread):
             self.durum_sinyali.emit("Durum: Navigasyon için önce drone'a bağlanın!")
             return
         try:
-            sim_hedef_lat, sim_hedef_lon = self._harita_to_sim(hedef_enlem, hedef_boylam)
             ucus_yuksekligi = max(self.son_bagil_irtifa, 5.0)
             hedef_amsl = self.ev_deniz_irtifasi + ucus_yuksekligi
             self.durum_sinyali.emit(
                 f"Durum: Noktaya gidiliyor ({hedef_enlem:.5f}, {hedef_boylam:.5f})"
             )
             await self.drone.action.goto_location(
-                sim_hedef_lat, sim_hedef_lon, hedef_amsl, float("nan")
+                hedef_enlem, hedef_boylam, hedef_amsl, float("nan")
             )
         except Exception as hata:
             self.durum_sinyali.emit(f"Durum: Navigasyon hatası ({hata})")

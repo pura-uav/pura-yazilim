@@ -39,14 +39,14 @@
             bottom: 12px;
             left: 12px;
             z-index: 1000;
-            background: rgba(15, 23, 42, 0.85);
+            background: rgba(15, 23, 42, 0.88);
             color: #e2e8f0;
             padding: 7px 12px;
             border-radius: 8px;
             font-size: 12px;
             border: 1px solid rgba(255,255,255,0.15);
             display: flex;
-            gap: 10px;
+            gap: 8px;
             align-items: center;
         }
         .odak-btn {
@@ -60,6 +60,11 @@
             font-weight: bold;
         }
         .odak-btn:hover { background: #0369a1; }
+        .ortofoto-btn {
+            background: #059669;
+            display: none;
+        }
+        .ortofoto-btn:hover { background: #047857; }
     </style>
 </head>
 <body>
@@ -67,29 +72,31 @@
     <div class="bilgi-kutusu">
         <span>Sol tık: Oraya git | Sağ tık: Özel görev noktası ekle</span>
         <button class="odak-btn" onclick="droneOdaklan()">Drone'a Odaklan</button>
+        <button id="ortofotoOdakBtn" class="odak-btn ortofoto-btn" onclick="ortofotoOdaklan()">Ortofotoya Git</button>
     </div>
 
     <script>
-        // Katmanlar: Uydu (Esri) ve Sokak Haritası (OpenStreetMap)
         var uyduKatmani = L.tileLayer(
             'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-            { maxZoom: 19, attribution: 'Esri Satellite' }
+            { maxZoom: 21, maxNativeZoom: 19, attribution: 'Esri Satellite' }
         );
         var sokakKatmani = L.tileLayer(
             'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-            { maxZoom: 19, attribution: 'OpenStreetMap' }
+            { maxZoom: 21, maxNativeZoom: 19, attribution: 'OpenStreetMap' }
         );
+
+        var ortofotoGrubu = L.layerGroup();
 
         // Başlangıç görünümü: Hacettepe Üniversitesi Beytepe Stadyumu
         var map = L.map('map', {
             center: [39.87209, 32.73219],
             zoom: 18,
-            layers: [uyduKatmani]
+            layers: [uyduKatmani, ortofotoGrubu]
         });
 
-        L.control.layers(
+        var katmanKontrol = L.control.layers(
             { "Uydu Görünümü": uyduKatmani, "Sokak Haritası": sokakKatmani },
-            null,
+            { "WebODM Ortofoto Katmanı": ortofotoGrubu },
             { position: 'topright' }
         ).addTo(map);
 
@@ -99,6 +106,7 @@
         var hedefMarker = null;
         var hedefCizgisi = null;
         var sonDroneKonum = null;
+        var sonOrtofotoSinirlari = null;
 
         var ucusIzi = L.polyline([], { color: '#38bdf8', weight: 3 }).addTo(map);
         var gorevKatmani = L.layerGroup().addTo(map);
@@ -119,6 +127,26 @@
             iconAnchor: [11, 11]
         });
 
+        // Python'dan çağrılır: WebODM ortofoto görüntüsünü gerçek GPS sınırlarıyla haritaya katman olarak bindirir
+        function ortofotoKatmaniEkle(gorselUrl, sinirlar, odaklan) {
+            ortofotoGrubu.clearLayers();
+            sonOrtofotoSinirlari = sinirlar;
+            L.imageOverlay(gorselUrl, sinirlar, { opacity: 0.93, interactive: false }).addTo(ortofotoGrubu);
+            if (!map.hasLayer(ortofotoGrubu)) {
+                map.addLayer(ortofotoGrubu);
+            }
+            document.getElementById('ortofotoOdakBtn').style.display = 'inline-block';
+            if (odaklan) {
+                map.fitBounds(sinirlar, { padding: [25, 25] });
+            }
+        }
+
+        function ortofotoOdaklan() {
+            if (sonOrtofotoSinirlari) {
+                map.fitBounds(sonOrtofotoSinirlari, { padding: [25, 25] });
+            }
+        }
+
         // Python'dan çağrılır: Canlı drone konumunu günceller
         function konumuGuncelle(lat, lng) {
             sonDroneKonum = [lat, lng];
@@ -137,7 +165,6 @@
                 droneMarker.setLatLng([lat, lng]);
             }
 
-            // İzi güncelle
             var noktalar = ucusIzi.getLatLngs();
             if (noktalar.length === 0) {
                 ucusIzi.addLatLng([lat, lng]);
@@ -153,7 +180,7 @@
             }
         }
 
-        // Python'dan çağrılır: WP1-WP4 görev rotasını çizer
+        // Python'dan çağrılır: Görev rotasını çizer
         function gorevRotasiCiz(koordinatListesi) {
             gorevKatmani.clearLayers();
             if (!koordinatListesi || koordinatListesi.length === 0) return;
@@ -210,7 +237,6 @@
                 }
             }
 
-            // Başlık değişimi üzerinden Python'a koordinatı gönder
             document.title = "GOTO:" + lat.toFixed(7) + "," + lng.toFixed(7) + ":" + Date.now();
         });
 

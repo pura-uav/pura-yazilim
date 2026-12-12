@@ -4,20 +4,24 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QLabel,
     QComboBox,
+    QFileDialog,
     QVBoxLayout,
     QHBoxLayout,
 )
 
 try:
-    from .drone_kontrolcu import DroneKontrolcu, BASLANGIC_ENLEM, BASLANGIC_BOYLAM
+    from .drone_kontrolcu import DroneKontrolcu
     from .harita_paneli import HaritaPaneli
     from .yapay_ufuk import YapayUfukWidget
     from .gorevler import HAZIR_GOREVLER, OZEL_ROTA_ADI, metre_listesini_gps_yap
 except ImportError:
-    from drone_kontrolcu import DroneKontrolcu, BASLANGIC_ENLEM, BASLANGIC_BOYLAM
+    from drone_kontrolcu import DroneKontrolcu
     from harita_paneli import HaritaPaneli
     from yapay_ufuk import YapayUfukWidget
     from gorevler import HAZIR_GOREVLER, OZEL_ROTA_ADI, metre_listesini_gps_yap
+
+# Drone henüz bağlanmadan önce haritanın ilk açılış merkezi (önizleme için)
+VARSAYILAN_HARITA_MERKEZI = (39.87209, 32.73219)
 
 
 class MiniYKI(QWidget):
@@ -29,6 +33,7 @@ class MiniYKI(QWidget):
         self.resize(1060, 700)
 
         self.ozel_gorev_noktalari = []  # Haritaya sağ tıklayarak eklenen noktalar
+        self._ilk_gps_alindi = False
 
         # Arka plan drone kontrolcüsünü başlat
         self.kontrolcu = DroneKontrolcu()
@@ -74,6 +79,10 @@ class MiniYKI(QWidget):
         self.in_btn = QPushButton("İn")
         self.in_btn.setObjectName("inBtn")
 
+        self.ortofoto_btn = QPushButton("Ortofoto Yükle (.tif)")
+        self.ortofoto_btn.setObjectName("ortofotoBtn")
+        self.ortofoto_btn.setToolTip("WebODM'den çıkan GeoTIFF (.tif) haritasını Leaflet katmanı olarak ekler")
+
         # 5. Sağ Panel: Gerçek Leaflet Uydu & Sokak Haritası
         self.harita = HaritaPaneli()
 
@@ -84,6 +93,7 @@ class MiniYKI(QWidget):
         self.gorev_btn.clicked.connect(self.gorev_tiklandi)
         self.temizle_btn.clicked.connect(self.rotayi_temizle)
         self.in_btn.clicked.connect(self.in_tiklandi)
+        self.ortofoto_btn.clicked.connect(self.ortofoto_yukle_tiklandi)
         self.gorev_secici.currentTextChanged.connect(self.gorev_secimi_degisti)
 
         self.harita.nokta_tiklandi.connect(self.haritaya_tiklandi)
@@ -128,6 +138,7 @@ class MiniYKI(QWidget):
         sol_duzen.addWidget(self.gorev_secici)
         sol_duzen.addLayout(gorev_satiri)
         sol_duzen.addWidget(self.in_btn)
+        sol_duzen.addWidget(self.ortofoto_btn)
         sol_duzen.addStretch()
 
         sol_panel = QWidget()
@@ -197,12 +208,15 @@ class MiniYKI(QWidget):
 
             QPushButton#inBtn { background-color: #dc2626; }
             QPushButton#inBtn:hover { background-color: #b91c1c; }
+
+            QPushButton#ortofotoBtn { background-color: #0284c7; }
+            QPushButton#ortofotoBtn:hover { background-color: #0369a1; }
         """)
 
     def _merkez_koordinat(self):
         if self.kontrolcu.son_enlem is not None:
             return self.kontrolcu.son_enlem, self.kontrolcu.son_boylam
-        return BASLANGIC_ENLEM, BASLANGIC_BOYLAM
+        return VARSAYILAN_HARITA_MERKEZI
 
     def _secili_gorev_koordinatlari(self):
         secim = self.gorev_secici.currentText()
@@ -246,6 +260,10 @@ class MiniYKI(QWidget):
     def konum_geldi(self, enlem, boylam):
         self.konum_label.setText(f"Konum: {enlem:.5f}, {boylam:.5f}")
         self.harita.konumu_guncelle(enlem, boylam)
+        if not self._ilk_gps_alindi:
+            self._ilk_gps_alindi = True
+            if self.gorev_secici.currentText() in HAZIR_GOREVLER:
+                self.harita.gorev_noktalarini_ayarla(self._secili_gorev_koordinatlari())
 
     def baglan_tiklandi(self):
         self.kontrolcu.komut_gonder(self.kontrolcu.baglan())
@@ -269,6 +287,21 @@ class MiniYKI(QWidget):
 
     def in_tiklandi(self):
         self.kontrolcu.komut_gonder(self.kontrolcu.inis_yap())
+
+    def ortofoto_yukle_tiklandi(self):
+        dosya_yolu, _ = QFileDialog.getOpenFileName(
+            self,
+            "WebODM GeoTIFF Ortofoto Seç",
+            "",
+            "GeoTIFF Dosyaları (*.tif *.tiff)",
+        )
+        if not dosya_yolu:
+            return
+        try:
+            self.harita.geotiff_yukle(dosya_yolu)
+            self.durum_label.setText("Durum: Ortofoto katmanı haritaya eklendi!")
+        except Exception as hata:
+            self.durum_label.setText(f"Durum: Ortofoto hatası ({hata})")
 
     def haritaya_tiklandi(self, enlem, boylam):
         self.kontrolcu.komut_gonder(self.kontrolcu.noktaya_git(enlem, boylam))
